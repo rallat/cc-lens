@@ -1,0 +1,95 @@
+name: Security Verify
+
+# Verifies the data-leak fixes end to end: lint + unit tests, then a real
+# standalone build booted against a fixture ~/.claude full of fake secrets, so
+# the runtime behaviour of the Host allowlist, settings redaction, and slug
+# guard is exercised — not just the unit tests.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - claude/security-review-leaks-6ju42c
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Lint, test, build, runtime smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build standalone bundle
+        run: npm run build:dist
+
+      - name: Write fixture config dir with fake secrets
+        run: |
+          FIX="$RUNNER_TEMP/claude"
+          mkdir -p "$FIX"
+          cat > "$FIX/settings.json" <<'JSON'
+          {
+            "model": "claude-opus-4-8",
+            "theme": "dark",
+            "env": { "ANTHROPIC_API_KEY": "sk-ant-LEAKME-0123456789" },
+            "githubToken": "ghp_LEAKME-0123456789",
+            "mcpServers": {
+              "linear": {
+                "command": "npx",
+                "headers": { "Authorization": "Bearer TOKENLEAK-0123456789" }
+              }
+            }
+          }
+          JSON
+          echo "FIXTURE_DIR=$FIX" >> "$GITHUB_ENV"
+
+      - name: Boot standalone server (loopback)
+        run: |
+          CLAUDE_CONFIG_DIR="$FIXTURE_DIR" PORT=3000 HOSTNAME=127.0.0.1 NODE_ENV=production \
+            node .next/standalone/server.js &
+          echo $! > server.pid
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://127.0.0.1:3000/api/sessions; then echo "server ready"; exit 0; fi
+            sleep 1
+          done
+          echo "server did not become ready"; exit 1
+
+      - name: Secrets are redacted in /api/settings
+        run: |
+          BODY=$(curl -s http://127.0.0.1:3000/api/settings)
+          echo "$BODY"
+          echo "$BODY" | grep -q "LEAKME"    && { echo "FAIL: a secret value leaked"; exit 1; }
+          echo "$BODY" | grep -q "TOKENLEAK"  && { echo "FAIL: an MCP token leaked"; exit 1; }
+          echo "$BODY" | grep -q "hidden"     || { echo "FAIL: mask sentinel missing"; exit 1; }
+          echo "$BODY" | grep -q "claude-opus-4-8" || { echo "FAIL: non-secret field was dropped"; exit 1; }
+          echo "OK: secrets masked, non-secrets preserved"
+
+      - name: DNS-rebinding Host header is blocked
+        run: |
+          bad=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.com'  http://127.0.0.1:3000/api/sessions)
+          good=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' http://127.0.0.1:3000/api/sessions)
+          [ "$bad"  = "403" ] || { echo "FAIL: spoofed Host got $bad (want 403)"; exit 1; }
+          [ "$good" = "200" ] || { echo "FAIL: loopback Host got $good (want 200)"; exit 1; }
+          echo "OK: host allowlist enforced"
+
+      - name: Traversal slug is rejected
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3000/api/projects/foo..bar')
+          [ "$code" = "400" ] || { echo "FAIL: traversal slug got $code (want 400)"; exit 1; }
+          echo "OK: slug guard enforced"
+
+      - name: Stop server
+        if: always()
+        run: kill "$(cat server.pid)" 2>/dev/null || true
