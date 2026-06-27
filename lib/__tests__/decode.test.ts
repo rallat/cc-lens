@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   slugToPath,
   pathToSlug,
+  isSafeSlug,
   projectDisplayName,
   projectShortPath,
   formatTokens,
@@ -24,6 +25,22 @@ describe('slug helpers', () => {
     expect(projectDisplayName('/Users/foo/Developer/studio1')).toBe('studio1')
     expect(projectDisplayName('')).toBe('Unknown')
     expect(projectShortPath('/Users/foo/Developer/studio1')).toBe('.../Developer/studio1')
+  })
+})
+
+describe('isSafeSlug', () => {
+  it('accepts normal project slugs', () => {
+    expect(isSafeSlug('-Users-foo-bar')).toBe(true)
+    expect(isSafeSlug('-home-user-cc-lens')).toBe(true)
+  })
+
+  it('rejects traversal and separators', () => {
+    expect(isSafeSlug('../etc')).toBe(false)
+    expect(isSafeSlug('a/b')).toBe(false)
+    expect(isSafeSlug('a\\b')).toBe(false)
+    expect(isSafeSlug('..')).toBe(false)
+    expect(isSafeSlug('')).toBe(false)
+    expect(isSafeSlug('foo\0bar')).toBe(false)
   })
 })
 

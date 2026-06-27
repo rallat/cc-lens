@@ -10,7 +10,7 @@ import type {
   ModelUsage,
   LiveSession,
 } from '@/types/claude'
-import { slugToPath } from '@/lib/decode'
+import { slugToPath, isSafeSlug } from '@/lib/decode'
 import { estimateCostFromUsage } from '@/lib/pricing'
 
 function stripXmlTags(text: string): string {
@@ -62,6 +62,8 @@ const projectCwdCache = new Map<string, string>()
 
 /** Resolve the real filesystem path for a project slug by reading `cwd` from its JSONL files */
 export async function resolveProjectPath(slug: string): Promise<string> {
+  // Never touch the filesystem for an unsafe slug (defense in depth).
+  if (!isSafeSlug(slug)) return slugToPath(slug)
   const cached = projectCwdCache.get(slug)
   if (cached) return cached
   const files = await listProjectJSONLFiles(slug)
@@ -436,6 +438,7 @@ export async function listProjectSlugs(): Promise<string[]> {
 }
 
 export async function listProjectJSONLFiles(slug: string): Promise<string[]> {
+  if (!isSafeSlug(slug)) return []
   try {
     const dir = claudePath('projects', slug)
     const files = await fs.readdir(dir)

@@ -322,6 +322,14 @@ async function main() {
   const port     = await findFreePort(Number(args.port ?? process.env.PORT) || 3000, hostname)
   const url      = `http://${hostname === '0.0.0.0' ? 'localhost' : hostname}:${port}`
 
+  // The dashboard has no authentication. Binding anywhere but loopback exposes
+  // your Claude Code history — and any secrets in settings.json — to the network.
+  if (!['127.0.0.1', 'localhost', '::1'].includes(hostname)) {
+    console.log(`  ${O}${B}⚠  Exposing on ${hostname} with NO authentication.${R}`)
+    console.log(`  ${O}   Anyone who can reach this address can read your Claude Code history${R}`)
+    console.log(`  ${O}   and any secrets in ~/.claude/settings.json. Use only on trusted networks.${R}\n`)
+  }
+
   console.log(`  ${DIM}Starting server on${R} ${O2}${B}${url}${R}\n`)
 
   const child = spawn(process.execPath, [SERVER_JS], {

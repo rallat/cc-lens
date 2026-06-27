@@ -17,6 +17,17 @@ export function pathToSlug(path: string): string {
 }
 
 /**
+ * A project slug is a single directory name under ~/.claude/projects. Reject
+ * anything that could escape that directory (path separators, `..`, NUL) so a
+ * slug from a URL can't be used to read arbitrary files on disk.
+ */
+export function isSafeSlug(slug: string): boolean {
+  if (!slug || slug === '.' || slug === '..') return false
+  if (slug.includes('..') || slug.includes('\0')) return false
+  return !/[/\\]/.test(slug)
+}
+
+/**
  * Get a human-readable display name from a project path.
  * "/Users/foo/Developer/JavaScript/studio1" → "studio1"
  */

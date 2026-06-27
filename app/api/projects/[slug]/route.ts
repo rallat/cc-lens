@@ -2,7 +2,7 @@ import path from 'path'
 import { NextResponse } from 'next/server'
 import { getSessions, listProjectJSONLFiles, readJSONLLines, resolveProjectPath } from '@/lib/claude-reader'
 import { estimateCostFromUsage } from '@/lib/pricing'
-import { projectDisplayName } from '@/lib/decode'
+import { isSafeSlug, projectDisplayName } from '@/lib/decode'
 import type { SessionWithFacet } from '@/types/claude'
 
 export const dynamic = 'force-dynamic'
@@ -15,6 +15,10 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params
+  // Reject traversal slugs before they reach the filesystem helpers below.
+  if (!isSafeSlug(slug)) {
+    return NextResponse.json({ error: 'invalid slug' }, { status: 400 })
+  }
   const projectPath = await resolveProjectPath(slug)
   const allSessions = await getSessions()
   let sessions = allSessions.filter(s => s.project_path === projectPath)
